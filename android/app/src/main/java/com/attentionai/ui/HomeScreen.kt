@@ -1,13 +1,16 @@
 package com.attentionai.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,12 +22,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -35,10 +38,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -51,6 +52,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+private const val CHIP_ANIM_MS = 220
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
@@ -60,6 +63,7 @@ fun HomeScreen(
     actions: HomeActions,
 ) {
     val recent by decisions.collectAsStateWithLifecycle()
+    val visibleRecent = recent.take(15)
 
     Scaffold(
         topBar = { TopAppBar(title = { Text("AttentionAI") }) },
@@ -71,14 +75,32 @@ fun HomeScreen(
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            item { Spacer(Modifier.height(4.dp)) }
-            item { StatusCard(state, actions) }
-            if (!state.ready) item { SetupCard(state, actions) }
-            item { ControlsCard(state, actions) }
-            item { RecentCard(recent) }
-            item { PeopleCard(people, actions) }
-            item { MaintenanceCard(state, actions) }
-            item { Spacer(Modifier.height(24.dp)) }
+            item(key = "top-spacer") { Spacer(Modifier.height(4.dp)) }
+            item(key = "status") { StatusCard(state, actions) }
+            item(key = "setup") {
+                AnimatedVisibility(
+                    visible = !state.ready,
+                    enter = fadeIn(tween(220)) + expandVertically(tween(220)),
+                    exit = fadeOut(tween(160)) + shrinkVertically(tween(160)),
+                ) { SetupCard(state, actions) }
+            }
+            item(key = "controls") { ControlsCard(state, actions) }
+            item(key = "recent-header") { RecentHeaderCard(visibleRecent.isEmpty()) }
+            items(
+                items = visibleRecent,
+                key = { record -> record.id },
+            ) { record ->
+                RecentRowCard(record, Modifier.animateItem())
+            }
+            item(key = "people-header") { PeopleHeaderCard(people.isEmpty()) }
+            items(
+                items = people,
+                key = { profile -> "person-${profile.senderKey}" },
+            ) { profile ->
+                PersonRowCard(profile, actions, Modifier.animateItem())
+            }
+            item(key = "maintenance") { MaintenanceCard(state, actions) }
+            item(key = "bottom-spacer") { Spacer(Modifier.height(24.dp)) }
         }
     }
 }
@@ -101,10 +123,33 @@ private fun StatusCard(state: SetupState, actions: HomeActions) {
         state.onlyDuringDnd -> "Do Not Disturb is off, so nothing is being filtered right now."
         else -> "Filtering everything, DND or not."
     }
+    val accent by animateColorAsState(
+        targetValue = if (state.enabled && state.ready && state.bypassActive) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(240),
+        label = "statusAccent",
+    )
 
-    Card(colors = CardDefaults.cardColors()) {
+    Card {
         Column(Modifier.padding(16.dp)) {
-            Text(headline, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            AnimatedContent(
+                targetState = headline,
+                transitionSpec = {
+                    (fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 4 })
+                        .togetherWith(fadeOut(tween(160)) + slideOutVertically(tween(160)) { -it / 4 })
+                },
+                label = "statusHeadline",
+            ) { text ->
+                Text(
+                    text,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accent,
+                )
+            }
             Spacer(Modifier.height(6.dp))
             Text(detail, style = MaterialTheme.typography.bodyMedium)
             if (state.ready && !state.bypassActive) {
@@ -167,6 +212,11 @@ private fun PermissionRow(
     granted: Boolean,
     onGrant: () -> Unit,
 ) {
+    val stateColor by animateColorAsState(
+        targetValue = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(CHIP_ANIM_MS),
+        label = "permissionState",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -179,7 +229,7 @@ private fun PermissionRow(
         }
         Spacer(Modifier.width(12.dp))
         if (granted) {
-            Text("Granted", style = MaterialTheme.typography.labelLarge)
+            Text("Granted", style = MaterialTheme.typography.labelLarge, color = stateColor)
         } else {
             FilledTonalButton(onClick = onGrant) { Text("Grant") }
         }
@@ -216,15 +266,52 @@ private fun ControlsCard(state: SetupState, actions: HomeActions) {
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Sensitivity.entries.forEach { option ->
-                    FilterChip(
+                    BlueFilterChip(
                         selected = state.sensitivity == option,
                         onClick = { actions.setSensitivity(option) },
-                        label = { Text(option.key.replaceFirstChar { it.uppercase() }) },
+                        label = option.key.replaceFirstChar { it.uppercase() },
                     )
                 }
             }
         }
     }
+}
+
+@Composable
+private fun BlueFilterChip(
+    selected: Boolean,
+    onClick: () -> Unit,
+    label: String,
+) {
+    val container by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        animationSpec = tween(CHIP_ANIM_MS),
+        label = "chipContainer",
+    )
+    val content by animateColorAsState(
+        targetValue = if (selected) {
+            MaterialTheme.colorScheme.onPrimary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(CHIP_ANIM_MS),
+        label = "chipContent",
+    )
+    FilterChip(
+        selected = selected,
+        onClick = onClick,
+        label = { Text(label) },
+        colors = FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = container,
+            selectedLabelColor = content,
+        ),
+    )
 }
 
 @Composable
@@ -234,6 +321,16 @@ private fun ToggleRow(
     checked: Boolean,
     onChange: (Boolean) -> Unit,
 ) {
+    val thumb by animateColorAsState(
+        targetValue = if (checked) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.outline,
+        animationSpec = tween(CHIP_ANIM_MS),
+        label = "switchThumb",
+    )
+    val track by animateColorAsState(
+        targetValue = if (checked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
+        animationSpec = tween(CHIP_ANIM_MS),
+        label = "switchTrack",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -245,13 +342,21 @@ private fun ToggleRow(
             Text(description, style = MaterialTheme.typography.bodySmall)
         }
         Spacer(Modifier.width(12.dp))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = thumb,
+                checkedTrackColor = track,
+                uncheckedThumbColor = thumb,
+                uncheckedTrackColor = track,
+            ),
+        )
     }
 }
 
 @Composable
-private fun RecentCard(recent: List<DecisionRecord>) {
-    val formatter = SimpleDateFormat("HH:mm", Locale.getDefault())
+private fun RecentHeaderCard(empty: Boolean) {
     Card {
         Column(Modifier.padding(16.dp)) {
             Text("Recent decisions", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -260,42 +365,52 @@ private fun RecentCard(recent: List<DecisionRecord>) {
                 "Kept in memory only, and message text is never stored.",
                 style = MaterialTheme.typography.bodySmall,
             )
-            Spacer(Modifier.height(8.dp))
-
-            if (recent.isEmpty()) {
+            if (empty) {
+                Spacer(Modifier.height(8.dp))
                 Text("Nothing scored yet.", style = MaterialTheme.typography.bodyMedium)
-            } else {
-                recent.take(15).forEachIndexed { index, record ->
-                    if (index > 0) HorizontalDivider()
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(record.senderName, style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                record.reasons.take(2).joinToString(" · ").ifBlank { "no strong signals" },
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            Text(actionLabel(record.action), style = MaterialTheme.typography.labelLarge)
-                            Text(
-                                "${record.scorePercent}% · ${formatter.format(Date(record.atMs))}",
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                }
             }
         }
     }
 }
 
 @Composable
-private fun PeopleCard(people: List<SenderProfile>, actions: HomeActions) {
+private fun RecentRowCard(record: DecisionRecord, modifier: Modifier = Modifier) {
+    val formatter = SimpleDateFormat("HH:mm", Locale.getDefault())
+    val actionColor by animateColorAsState(
+        targetValue = when (record.action) {
+            Action.INTERRUPT -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(CHIP_ANIM_MS),
+        label = "recentAction",
+    )
+    Card(modifier = modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(record.senderName, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    record.reasons.take(2).joinToString(" · ").ifBlank { "no strong signals" },
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                Text(actionLabel(record.action), style = MaterialTheme.typography.labelLarge, color = actionColor)
+                Text(
+                    "${record.scorePercent}% · ${formatter.format(Date(record.atMs))}",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PeopleHeaderCard(empty: Boolean) {
     Card {
         Column(Modifier.padding(16.dp)) {
             Text("People", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -304,54 +419,62 @@ private fun PeopleCard(people: List<SenderProfile>, actions: HomeActions) {
                 "Anything you set here overrides what the app has learned.",
                 style = MaterialTheme.typography.bodySmall,
             )
-            Spacer(Modifier.height(8.dp))
-
-            if (people.isEmpty()) {
+            if (empty) {
+                Spacer(Modifier.height(8.dp))
                 Text("No senders seen yet.", style = MaterialTheme.typography.bodyMedium)
-            } else {
-                people.forEachIndexed { index, profile ->
-                    if (index > 0) HorizontalDivider()
-                    PersonRow(profile, actions)
-                }
             }
         }
     }
 }
 
 @Composable
-private fun PersonRow(profile: SenderProfile, actions: HomeActions) {
-    Column(Modifier.padding(vertical = 8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(
-                    profile.displayName ?: profile.senderKey.take(14),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    "tier ${profile.effectiveTier} · bond ${Math.round(profile.relationshipScore * 100)}%" +
-                        if (profile.muted) " · muted" else "",
-                    style = MaterialTheme.typography.bodySmall,
-                )
+private fun PersonRowCard(
+    profile: SenderProfile,
+    actions: HomeActions,
+    modifier: Modifier = Modifier,
+) {
+    val actionColor by animateColorAsState(
+        targetValue = if (profile.muted) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(CHIP_ANIM_MS),
+        label = "muteButton",
+    )
+    Card(modifier = modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        profile.displayName ?: profile.senderKey.take(14),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    Text(
+                        "tier ${profile.effectiveTier} · bond ${Math.round(profile.relationshipScore * 100)}%" +
+                            if (profile.muted) " · muted" else "",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                TextButton(
+                    onClick = { actions.setMuted(profile.senderKey, !profile.muted) },
+                    colors = ButtonDefaults.textButtonColors(contentColor = actionColor),
+                ) {
+                    Text(if (profile.muted) "Unmute" else "Mute")
+                }
             }
-            TextButton(onClick = { actions.setMuted(profile.senderKey, !profile.muted) }) {
-                Text(if (profile.muted) "Unmute" else "Mute")
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(1, 3, 5).forEach { tier ->
-                FilterChip(
-                    selected = profile.effectiveTier == tier,
-                    onClick = { actions.setTier(profile.senderKey, tier) },
-                    label = {
-                        Text(
-                            when (tier) {
-                                1 -> "Always"
-                                3 -> "Normal"
-                                else -> "Rarely"
-                            }
-                        )
-                    },
-                )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(1, 3, 5).forEach { tier ->
+                    BlueFilterChip(
+                        selected = profile.effectiveTier == tier,
+                        onClick = { actions.setTier(profile.senderKey, tier) },
+                        label = when (tier) {
+                            1 -> "Always"
+                            3 -> "Normal"
+                            else -> "Rarely"
+                        },
+                    )
+                }
             }
         }
     }

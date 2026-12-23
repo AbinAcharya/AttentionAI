@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.asStateFlow
  * process; nothing here is written to disk.
  */
 data class DecisionRecord(
+    /** Monotonic id, unique within the process. Used as the list key for animations. */
+    val id: Long,
     val atMs: Long,
     val senderKey: String,
     val senderName: String,
@@ -31,6 +33,7 @@ class DecisionLog(private val capacity: Int = 60) {
 
     private val entries = ArrayDeque<DecisionRecord>()
     private val state = MutableStateFlow<List<DecisionRecord>>(emptyList())
+    private var nextId = 0L
 
     val recent: StateFlow<List<DecisionRecord>> = state.asStateFlow()
 
@@ -44,6 +47,7 @@ class DecisionLog(private val capacity: Int = 60) {
     ) {
         entries.addFirst(
             DecisionRecord(
+                id = nextId++,
                 atMs = atMs,
                 senderKey = senderKey,
                 senderName = senderName,

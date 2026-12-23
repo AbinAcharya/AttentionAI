@@ -9,10 +9,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.attentionai.Graph
 import com.attentionai.core.Action
 import com.attentionai.core.Decision
@@ -20,13 +20,18 @@ import com.attentionai.core.Feedback
 import com.attentionai.core.NotificationEvent
 import com.attentionai.core.SenderProfile
 import com.attentionai.data.Sensitivity
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
-    // Bumped on resume and after any action, so the screen re-reads system permission
-    // state. Special-access grants happen in system Settings, outside this process --
-    // there is no callback, so re-checking on resume is the only reliable signal.
-    private val refreshTick = mutableIntStateOf(0)
+    // State is published through flows so only the parts that changed recompose.
+    // Refreshes read system state off the main thread, and StateFlow drops equal
+    // values, so a setting toggle does not re-read or re-render unrelated cards.
+    private lateinit var stateFlow: MutableStateFlow<SetupState>
+    private lateinit var peopleFlow: MutableStateFlow<List<SenderProfile>>
 
     private lateinit var permissionLauncher: ActivityResultLauncher<Array<String>>
 
@@ -34,35 +39,44 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Graph.init(this)
 
+        stateFlow = MutableStateFlow(readState())
+        peopleFlow = MutableStateFlow(readPeople())
+
         permissionLauncher = registerForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
         ) {
             Graph.contacts.refresh()
-            refreshTick.intValue++
+            refreshState()
+            refreshPeople()
         }
 
         setContent {
             AttentionTheme {
-                val tick by refreshTick
-                val state = remember(tick) { readState() }
-                val people = remember(tick) { readPeople() }
+                val state by stateFlow.collectAsStateWithLifecycle()
+                val people by peopleFlow.collectAsStateWithLifecycle()
 
-                HomeScreen(
-                    state = state,
-                    people = people,
-                    decisions = Graph.decisionLog.recent,
-                    actions = HomeActions(
+                val actions = remember {
+                    HomeActions(
                         openListenerSettings = { Permissions.openListenerSettings(this) },
                         openPolicySettings = { Permissions.openPolicySettings(this) },
                         requestPostNotifications = ::requestPostNotifications,
                         requestContacts = ::requestContacts,
-                        setEnabled = { Graph.settings.enabled = it; refreshTick.intValue++ },
-                        setOnlyDuringDnd = { Graph.settings.onlyDuringDnd = it; refreshTick.intValue++ },
-                        setLearning = { Graph.settings.learningEnabled = it; refreshTick.intValue++ },
+                        setEnabled = {
+                            Graph.settings.enabled = it
+                            refreshState()
+                        },
+                        setOnlyDuringDnd = {
+                            Graph.settings.onlyDuringDnd = it
+                            refreshState()
+                        },
+                        setLearning = {
+                            Graph.settings.learningEnabled = it
+                            refreshState()
+                        },
                         setSensitivity = {
                             Graph.settings.sensitivity = it
                             Graph.rebuildEngine()
-                            refreshTick.intValue++
+                            refreshState()
                         },
                         setTier = { key, tier ->
                             Graph.engine.recordFeedback(
@@ -70,22 +84,33 @@ class MainActivity : ComponentActivity() {
                                 if (tier <= 2) Feedback.PROMOTED else Feedback.DEMOTED,
                                 tier = tier,
                             )
-                            refreshTick.intValue++
+                            refreshPeople()
                         },
                         setMuted = { key, muted ->
                             Graph.engine.setMuted(key, muted)
-                            refreshTick.intValue++
+                            refreshPeople()
                         },
-                        rebuildChannel = { Graph.breakthrough.ensureChannels(); refreshTick.intValue++ },
+                        rebuildChannel = {
+                            Graph.breakthrough.ensureChannels()
+                            refreshState()
+                        },
                         sendTest = ::sendTestBreakthrough,
                         resetData = {
                             Graph.profileStore.clear()
                             Graph.decisionLog.clear()
                             Graph.escalation.reset()
                             Graph.budget.reset()
-                            refreshTick.intValue++
+                            refreshState()
+                            refreshPeople()
                         },
-                    ),
+                    )
+                }
+
+                HomeScreen(
+                    state = state,
+                    people = people,
+                    decisions = Graph.decisionLog.recent,
+                    actions = actions,
                 )
             }
         }
@@ -98,7 +123,23 @@ class MainActivity : ComponentActivity() {
         if (Graph.breakthrough.hasPolicyAccess()) {
             Graph.breakthrough.ensureChannels()
         }
-        refreshTick.intValue++
+        refreshState()
+    }
+
+    // ---- refreshes -----------------------------------------------------------
+
+    private fun refreshState() {
+        lifecycleScope.launch {
+            val fresh = withContext(Dispatchers.Default) { readState() }
+            stateFlow.value = fresh
+        }
+    }
+
+    private fun refreshPeople() {
+        lifecycleScope.launch {
+            val fresh = withContext(Dispatchers.Default) { readPeople() }
+            peopleFlow.value = fresh
+        }
     }
 
     // ---- state ---------------------------------------------------------------
@@ -173,7 +214,7 @@ class MainActivity : ComponentActivity() {
             else decision.copy(action = Action.INTERRUPT),
             original = null,
         )
-        refreshTick.intValue++
+        refreshState()
     }
 }
 
